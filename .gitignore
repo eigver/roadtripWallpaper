@@ -27,6 +27,43 @@
 *.lib
 
 # Executables
-*.exe
 *.out
 *.app
+
+
+# Build
+build/
+cmake-build-*/
+out/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+Makefile
+cmake_install.cmake
+compile_commands.json
+
+# VS Code
+.vscode/
+
+# Windows
+*.dll
+*.pdb
+*.ilk
+
+# Object files
+*.o
+*.obj
+*.a
+*.lib
+
+# Temporary
+*.log
+*.tmp
+
+# Assets cache
+cache/
+
+# OS
+.DS_Store
+Thumbs.db
