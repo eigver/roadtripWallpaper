@@ -6,8 +6,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use config::AppConfig;
 use gtk4::{
-    Application, ApplicationWindow, Button, CheckButton, ComboBoxText, DrawingArea, Grid,
-    Entry, Label, Orientation, SpinButton, gio, glib, prelude::*,
+    Application, ApplicationWindow, Button, CheckButton, ComboBoxText, DrawingArea, Entry, Grid,
+    Label, Orientation, SpinButton, gio, glib, prelude::*,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use scene::SceneRenderer;
@@ -20,7 +20,11 @@ use std::{
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
-#[command(name = "roadtrip-wallpaper", version, about = "Procedural live wallpaper for Hyprland")]
+#[command(
+    name = "roadtrip-wallpaper",
+    version,
+    about = "Procedural live wallpaper for Hyprland"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -49,7 +53,9 @@ enum Command {
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .with_target(false)
         .init();
 
@@ -121,18 +127,26 @@ fn run_wallpaper(config: AppConfig, config_path: PathBuf, preview: bool) -> Resu
             let window = ApplicationWindow::builder()
                 .application(app)
                 .title(if preview { "Roadtrip Wallpaper — Preview" } else { "Roadtrip Wallpaper" })
-                .default_width(if preview { 1600 } else { 1920 })
-                .default_height(if preview { 900 } else { 1080 })
+                .default_width(if preview { 1600 } else { 1 })
+                .default_height(if preview { 900 } else { 1 })
                 .build();
             let area = DrawingArea::new();
             area.set_hexpand(true);
             area.set_vexpand(true);
-            area.set_content_width(1280);
-            area.set_content_height(720);
+            area.set_content_width(if preview { 1280 } else { 1 });
+            area.set_content_height(if preview { 720 } else { 1 });
 
             let renderer_for_draw = Rc::clone(&renderer_for_activate);
             let config_for_draw = Rc::clone(&config_for_activate);
+            let allocation_logged = Rc::new(std::cell::Cell::new(false));
+            let allocation_logged_for_draw = Rc::clone(&allocation_logged);
             area.set_draw_func(move |_area, ctx, width, height| {
+                if !allocation_logged_for_draw.replace(true) {
+                    tracing::info!(
+                        width, height, gtk_scale_factor = _area.scale_factor(),
+                        "Wallpaper drawing-area allocation (GTK logical units)"
+                    );
+                }
                 let cfg = config_for_draw.borrow();
                 let renderer = renderer_for_draw.borrow();
                 let factor = cfg.render.pixel_scale.max(1) as i32;
@@ -174,7 +188,6 @@ fn run_wallpaper(config: AppConfig, config_path: PathBuf, preview: bool) -> Resu
                 if let Some(monitor) = monitors.get(index) {
                     window.set_monitor(Some(monitor));
                 }
-                // The wallpaper must not intercept clicks intended for desktop windows.
                 window.connect_realize(|win| {
                     if let Some(surface) = win.surface() {
                         let empty_region = gtk4::cairo::Region::create();
@@ -182,7 +195,7 @@ fn run_wallpaper(config: AppConfig, config_path: PathBuf, preview: bool) -> Resu
                     }
                 });
                 window.set_decorated(false);
-                window.set_resizable(false);
+                // window.set_resizable(false);   <-- УБРАТЬ эту строку
             }
 
             window.set_child(Some(&area));
@@ -271,7 +284,9 @@ fn run_settings(config: AppConfig, config_path: PathBuf) -> Result<()> {
         title.add_css_class("title-1");
         title.set_halign(gtk4::Align::Start);
         outer.append(&title);
-        let subtitle = Label::new(Some("Изменения сохраняются в TOML и автоматически подхватываются обоями."));
+        let subtitle = Label::new(Some(
+            "Изменения сохраняются в TOML и автоматически подхватываются обоями.",
+        ));
         subtitle.set_wrap(true);
         subtitle.set_halign(gtk4::Align::Start);
         outer.append(&subtitle);
@@ -315,7 +330,14 @@ fn run_settings(config: AppConfig, config_path: PathBuf) -> Result<()> {
         add_setting(&grid, 6, "Начало времени суток", &start_time);
 
         let weather = ComboBoxText::new();
-        for (id, name) in [("auto", "Автоматически"), ("clear", "Ясно"), ("rain", "Дождь"), ("snow", "Снег"), ("fog", "Туман"), ("storm", "Гроза")] {
+        for (id, name) in [
+            ("auto", "Автоматически"),
+            ("clear", "Ясно"),
+            ("rain", "Дождь"),
+            ("snow", "Снег"),
+            ("fog", "Туман"),
+            ("storm", "Гроза"),
+        ] {
             weather.append(Some(id), name);
         }
         weather.set_active_id(Some(initial.environment.weather.as_str()));
@@ -341,7 +363,8 @@ fn run_settings(config: AppConfig, config_path: PathBuf) -> Result<()> {
         let day_cycle = CheckButton::with_label("Включить смену дня и ночи");
         day_cycle.set_active(initial.environment.day_cycle);
         outer.append(&day_cycle);
-        let auto_car = CheckButton::with_label("Автоматически менять машину (если есть несколько PNG)");
+        let auto_car =
+            CheckButton::with_label("Автоматически менять машину (если есть несколько PNG)");
         auto_car.set_active(initial.car.auto_change);
         outer.append(&auto_car);
 
@@ -367,7 +390,10 @@ fn run_settings(config: AppConfig, config_path: PathBuf) -> Result<()> {
         save.connect_clicked(move |_| {
             let mut changed = original.clone();
             changed.car.speed = speed.value() as f32;
-            changed.car.direction = direction.active_id().and_then(|v| v.parse::<i8>().ok()).unwrap_or(1);
+            changed.car.direction = direction
+                .active_id()
+                .and_then(|v| v.parse::<i8>().ok())
+                .unwrap_or(1);
             changed.car.screen_anchor = anchor.value() as f32;
             changed.car.bob_strength = bob.value() as f32;
             changed.car.auto_change = auto_car.is_active();
@@ -379,11 +405,17 @@ fn run_settings(config: AppConfig, config_path: PathBuf) -> Result<()> {
             changed.environment.day_length_minutes = day_length.value() as f32;
             changed.environment.start_time = start_time.value() as f32;
             changed.environment.day_cycle = day_cycle.is_active();
-            changed.environment.weather = weather.active_id().map(|v| v.to_string()).unwrap_or_else(|| "auto".into());
+            changed.environment.weather = weather
+                .active_id()
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "auto".into());
             changed.environment.weather_change_minutes = weather_interval.value() as f32;
             changed.sanitize();
             match changed.save(&config_file) {
-                Ok(()) => status_for_save.set_text(&format!("Сохранено: {}\nОбои применят параметры автоматически.", config_file.display())),
+                Ok(()) => status_for_save.set_text(&format!(
+                    "Сохранено: {}\nОбои применят параметры автоматически.",
+                    config_file.display()
+                )),
                 Err(error) => status_for_save.set_text(&format!("Ошибка сохранения: {error:#}")),
             }
         });
@@ -393,7 +425,9 @@ fn run_settings(config: AppConfig, config_path: PathBuf) -> Result<()> {
         window.present();
     });
     let status = run_gtk_application(&app);
-    if status != glib::ExitCode::SUCCESS { bail!("Settings window exited with status {status:?}"); }
+    if status != glib::ExitCode::SUCCESS {
+        bail!("Settings window exited with status {status:?}");
+    }
     Ok(())
 }
 
@@ -415,9 +449,12 @@ fn add_setting(grid: &Grid, row: i32, title: &str, widget: &impl IsA<gtk4::Widge
 
 fn install_service(config_path: &std::path::Path) -> Result<()> {
     let executable = std::env::current_exe().context("finding executable path")?;
-    let home = std::env::var_os("HOME").map(PathBuf::from).context("HOME is not set")?;
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME is not set")?;
     let unit_dir = home.join(".config/systemd/user");
-    std::fs::create_dir_all(&unit_dir).with_context(|| format!("creating {}", unit_dir.display()))?;
+    std::fs::create_dir_all(&unit_dir)
+        .with_context(|| format!("creating {}", unit_dir.display()))?;
     let unit_path = unit_dir.join("roadtrip-wallpaper.service");
     let config_path = if config_path.is_absolute() {
         config_path.to_path_buf()
@@ -427,9 +464,12 @@ fn install_service(config_path: &std::path::Path) -> Result<()> {
     let working_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let content = format!(
         "[Unit]\nDescription=Roadtrip procedural live wallpaper\nPartOf=graphical-session.target\nAfter=graphical-session.target\n\n[Service]\nType=simple\nExecStart={} run --config {}\nWorkingDirectory={}\nRestart=on-failure\nRestartSec=3\nEnvironment=RUST_LOG=info\n\n[Install]\nWantedBy=graphical-session.target\n",
-        systemd_quote(&executable), systemd_quote(&config_path), systemd_quote(&working_dir)
+        systemd_quote(&executable),
+        systemd_quote(&config_path),
+        systemd_quote(&working_dir)
     );
-    std::fs::write(&unit_path, content).with_context(|| format!("writing {}", unit_path.display()))?;
+    std::fs::write(&unit_path, content)
+        .with_context(|| format!("writing {}", unit_path.display()))?;
     run_systemctl(&["--user", "daemon-reload"])?;
     run_systemctl(&["--user", "enable", "--now", "roadtrip-wallpaper.service"])?;
     println!("Installed and started {}", unit_path.display());
@@ -438,23 +478,35 @@ fn install_service(config_path: &std::path::Path) -> Result<()> {
 }
 
 fn uninstall_service() -> Result<()> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).context("HOME is not set")?;
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME is not set")?;
     let unit_path = home.join(".config/systemd/user/roadtrip-wallpaper.service");
     let _ = run_systemctl(&["--user", "disable", "--now", "roadtrip-wallpaper.service"]);
-    if unit_path.exists() { std::fs::remove_file(&unit_path)?; }
+    if unit_path.exists() {
+        std::fs::remove_file(&unit_path)?;
+    }
     run_systemctl(&["--user", "daemon-reload"])?;
     println!("Removed Roadtrip user service");
     Ok(())
 }
 
 fn run_systemctl(args: &[&str]) -> Result<()> {
-    let status = std::process::Command::new("systemctl").args(args).status()
+    let status = std::process::Command::new("systemctl")
+        .args(args)
+        .status()
         .with_context(|| format!("running systemctl {}", args.join(" ")))?;
-    if !status.success() { bail!("systemctl {} failed with status {status}", args.join(" ")); }
+    if !status.success() {
+        bail!("systemctl {} failed with status {status}", args.join(" "));
+    }
     Ok(())
 }
 
 fn systemd_quote(path: &std::path::Path) -> String {
-    let escaped = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+    let escaped = path
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
     format!("\"{escaped}\"")
 }

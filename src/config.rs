@@ -1,6 +1,9 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::{Path, PathBuf}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -69,14 +72,23 @@ impl Default for AppConfig {
 
 impl Default for WorldConfig {
     fn default() -> Self {
-        Self { seed: 4201337, chunk_width: 1400.0, transition_width: 650.0, biome_scale: 0.00022 }
+        Self {
+            seed: 4201337,
+            chunk_width: 1400.0,
+            transition_width: 650.0,
+            biome_scale: 0.00022,
+        }
     }
 }
 impl Default for CarConfig {
     fn default() -> Self {
         Self {
-            sprite: "assets/cars/default.png".into(), speed: 110.0, direction: 1,
-            auto_change: true, change_interval_minutes: 25.0, screen_anchor: 0.34,
+            sprite: "assets/cars/default.png".into(),
+            speed: 110.0,
+            direction: 1,
+            auto_change: true,
+            change_interval_minutes: 25.0,
+            screen_anchor: 0.34,
             bob_strength: 5.0,
         }
     }
@@ -84,14 +96,21 @@ impl Default for CarConfig {
 impl Default for EnvironmentConfig {
     fn default() -> Self {
         Self {
-            day_cycle: true, day_length_minutes: 45.0, start_time: 0.36,
-            weather: "auto".into(), weather_change_minutes: 12.0,
+            day_cycle: true,
+            day_length_minutes: 45.0,
+            start_time: 0.36,
+            weather: "auto".into(),
+            weather_change_minutes: 12.0,
         }
     }
 }
 impl Default for RenderConfig {
     fn default() -> Self {
-        Self { fps_limit: 60, pixel_scale: 2, parallax_strength: 1.0 }
+        Self {
+            fps_limit: 60,
+            pixel_scale: 2,
+            parallax_strength: 1.0,
+        }
     }
 }
 
@@ -124,23 +143,31 @@ impl AppConfig {
     pub fn sanitize(&mut self) {
         self.world.chunk_width = finite_clamp(self.world.chunk_width, 256.0, 8192.0, 1400.0);
         self.world.transition_width = finite_clamp(
-            self.world.transition_width, 32.0, self.world.chunk_width * 4.0, 650.0,
+            self.world.transition_width,
+            32.0,
+            self.world.chunk_width * 4.0,
+            650.0,
         );
         self.world.biome_scale = finite_clamp(self.world.biome_scale, 0.00001, 0.01, 0.00022);
         self.car.speed = finite_clamp(self.car.speed, 0.0, 2000.0, 110.0);
         self.car.direction = if self.car.direction < 0 { -1 } else { 1 };
-        self.car.change_interval_minutes = finite_clamp(self.car.change_interval_minutes, 0.1, 1440.0, 25.0);
+        self.car.change_interval_minutes =
+            finite_clamp(self.car.change_interval_minutes, 0.1, 1440.0, 25.0);
         self.car.screen_anchor = finite_clamp(self.car.screen_anchor, 0.08, 0.92, 0.34);
         self.car.bob_strength = finite_clamp(self.car.bob_strength, 0.0, 30.0, 5.0);
-        self.environment.day_length_minutes = finite_clamp(self.environment.day_length_minutes, 1.0, 1440.0, 45.0);
+        self.environment.day_length_minutes =
+            finite_clamp(self.environment.day_length_minutes, 1.0, 1440.0, 45.0);
         self.environment.start_time = if self.environment.start_time.is_finite() {
             self.environment.start_time.rem_euclid(1.0)
-        } else { 0.36 };
-        self.environment.weather_change_minutes = finite_clamp(
-            self.environment.weather_change_minutes, 0.5, 1440.0, 12.0,
-        );
+        } else {
+            0.36
+        };
+        self.environment.weather_change_minutes =
+            finite_clamp(self.environment.weather_change_minutes, 0.5, 1440.0, 12.0);
         self.environment.weather = self.environment.weather.to_lowercase();
-        if !["auto", "clear", "rain", "snow", "fog", "storm"].contains(&self.environment.weather.as_str()) {
+        if !["auto", "clear", "rain", "snow", "fog", "storm"]
+            .contains(&self.environment.weather.as_str())
+        {
             self.environment.weather = "auto".into();
         }
         self.render.fps_limit = self.render.fps_limit.clamp(1, 240);
@@ -150,7 +177,11 @@ impl AppConfig {
 }
 
 fn finite_clamp(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
-    if value.is_finite() { value.clamp(min, max) } else { fallback }
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
+    }
 }
 
 fn temporary_path(path: &Path) -> PathBuf {
@@ -158,7 +189,6 @@ fn temporary_path(path: &Path) -> PathBuf {
     name.push(".tmp");
     path.with_file_name(name)
 }
-
 
 #[cfg(test)]
 mod tests {
