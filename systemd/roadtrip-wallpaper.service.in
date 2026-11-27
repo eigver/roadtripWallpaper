@@ -1,0 +1,16 @@
+# Template only. `roadtrip install-service` writes the absolute executable/config paths.
+[Unit]
+Description=Roadtrip procedural live wallpaper
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/absolute/path/to/roadtrip-wallpaper run --config /absolute/path/to/config.toml
+WorkingDirectory=/absolute/path/to/project
+Restart=on-failure
+RestartSec=3
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=graphical-session.target

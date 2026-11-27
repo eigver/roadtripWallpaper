@@ -1,0 +1,38 @@
+[world]
+# Any u64 seed reproduces the same landscape.
+seed = 4201337
+# Width of one deterministic generation chunk in world units.
+chunk_width = 1400.0
+# Target smoothing length for biome transitions (world units).
+transition_width = 650.0
+# Lower values produce longer biome regions.
+biome_scale = 0.00022
+
+[car]
+# Optional side-view PNG. If missing, the built-in procedural car is used.
+sprite = "assets/cars/default.png"
+# World scroll speed; scenery motion is opposite to the car direction.
+speed = 110.0
+# 1 = moving right; -1 = moving left.
+direction = 1
+auto_change = true
+change_interval_minutes = 25.0
+# Horizontal screen anchor, from 0.08 to 0.92.
+screen_anchor = 0.34
+bob_strength = 5.0
+
+[environment]
+day_cycle = true
+day_length_minutes = 45.0
+# 0.0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset.
+start_time = 0.36
+# auto, clear, rain, snow, fog, storm
+weather = "auto"
+weather_change_minutes = 12.0
+
+[render]
+# Supported range 1–240.
+fps_limit = 60
+# Render at 1/N resolution and upscale with nearest-neighbor filtering.
+pixel_scale = 2
+parallax_strength = 1.0
