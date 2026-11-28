@@ -1,0 +1,10 @@
+# Scenery props
+
+Optional transparent PNGs are loaded at startup and placed by the procedural chunk generator.
+
+- `trees/*.png`: side-view tree sprites, bottom-centred.
+- `rocks/*.png`: rock and boulder sprites.
+- `bushes/*.png`: bushes, shrubs, flowers, and low vegetation.
+- `lamps/*.png`: roadside lights.
+
+The selected sprite is deterministic for a given world seed and feature variant. Empty folders automatically fall back to procedural Cairo drawing.

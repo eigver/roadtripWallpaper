@@ -1,0 +1,10 @@
+# Optional forest parallax layers
+
+Transparent full-canvas PNG exports recognized by the renderer:
+
+- `clouds.png`
+- `mountains_1.png`, `mountains_2.png`, `mountains_3.png`
+- `rocks.png`
+- `trees.png`
+
+Sky and sun remain procedural so time-of-day changes stay dynamic. Run `./scripts/fetch-forest-assets.sh` from the repository root to download and map the starter CC0 assets.

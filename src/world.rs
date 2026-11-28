@@ -158,14 +158,14 @@ pub fn generate_chunk(seed: u64, index: i64, chunk_width: f32, biome_scale: f32)
             Feature::Tree {
                 x,
                 height,
-                variant: rng.random_range(0..6),
+                variant: rng.random_range(0..16),
                 broadleaf: local.forest > 0.35 && rng.random_bool(0.38),
             }
         } else if roll < tree_weight + rock_weight {
             Feature::Rock {
                 x,
                 scale: rng.random_range(0.55..1.5) + local.mountains * 1.1,
-                variant: rng.random_range(0..6),
+                variant: rng.random_range(0..16),
             }
         } else if roll < tree_weight + rock_weight + bush_weight {
             Feature::Bush {

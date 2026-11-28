@@ -38,12 +38,234 @@ struct CarSprite {
     speed_multiplier: f32,
 }
 
+/// Optional PNG props. The procedural renderer remains the fallback when a folder is empty.
+struct PropBank {
+    trees: Vec<ImageSurface>,
+    rocks: Vec<ImageSurface>,
+    bushes: Vec<ImageSurface>,
+    lamps: Vec<ImageSurface>,
+}
+
+impl PropBank {
+    fn load() -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/props");
+        let bank = Self {
+            trees: load_png_folder(&root.join("trees")),
+            rocks: load_png_folder(&root.join("rocks")),
+            bushes: load_png_folder(&root.join("bushes")),
+            lamps: load_png_folder(&root.join("lamps")),
+        };
+        let count = bank.trees.len() + bank.rocks.len() + bank.bushes.len() + bank.lamps.len();
+        if count > 0 {
+            tracing::info!(
+                trees = bank.trees.len(),
+                rocks = bank.rocks.len(),
+                bushes = bank.bushes.len(),
+                lamps = bank.lamps.len(),
+                "Loaded scenery prop PNGs"
+            );
+        }
+        bank
+    }
+}
+
+struct ParallaxLayer {
+    name: String,
+    image: ImageSurface,
+    speed: f64,
+    order: u8,
+}
+
+fn load_png_folder(folder: &Path) -> Vec<ImageSurface> {
+    let mut paths = std::fs::read_dir(folder)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("png"))
+        })
+        .collect::<Vec<_>>();
+    paths.sort();
+    let mut images = Vec::new();
+    for path in paths {
+        let Ok(mut file) = File::open(&path) else {
+            continue;
+        };
+        match ImageSurface::create_from_png(&mut file) {
+            Ok(image) if image.width() > 0 && image.height() > 0 => images.push(image),
+            _ => tracing::warn!(path = %path.display(), "Could not decode scenery prop PNG"),
+        }
+    }
+    images
+}
+
+fn parallax_profile(stem: &str) -> Option<(u8, f64)> {
+    let name = stem
+        .to_ascii_lowercase()
+        .replace(' ', "_")
+        .replace('-', "_");
+    if name.contains("cloud") {
+        return Some((0, 0.055));
+    }
+    if name.contains("mountain") || name.contains("mount") {
+        let number = name
+            .chars()
+            .filter_map(|c| c.to_digit(10))
+            .last()
+            .unwrap_or(1)
+            .clamp(1, 3) as u8;
+        return Some((10 + number, 0.105 + number as f64 * 0.065));
+    }
+    if name.contains("rock") {
+        return Some((40, 0.39));
+    }
+    if name.contains("tree") {
+        return Some((50, 0.57));
+    }
+    None
+}
+
+fn load_parallax_layers() -> Vec<ParallaxLayer> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/parallax/forest");
+    let mut paths = std::fs::read_dir(&folder)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("png"))
+        })
+        .collect::<Vec<_>>();
+    paths.sort();
+    let mut layers = Vec::new();
+    for path in paths {
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        let Some((order, speed)) = parallax_profile(stem) else {
+            continue;
+        };
+        let Ok(mut file) = File::open(&path) else {
+            continue;
+        };
+        match ImageSurface::create_from_png(&mut file) {
+            Ok(image) if image.width() > 0 && image.height() > 0 => layers.push(ParallaxLayer {
+                name: stem.to_ascii_lowercase(),
+                image,
+                speed,
+                order,
+            }),
+            _ => tracing::warn!(path = %path.display(), "Could not decode parallax PNG"),
+        }
+    }
+    layers.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.name.cmp(&b.name)));
+    if !layers.is_empty() {
+        tracing::info!(
+            count = layers.len(),
+            "Loaded external parallax background layers"
+        );
+    }
+    layers
+}
+
+/// Paint a sprite bottom-centred at a world feature's ground contact point.
+fn draw_prop_sprite(
+    ctx: &Context,
+    images: &[ImageSurface],
+    variant: u8,
+    x: f64,
+    ground: f64,
+    target_height: f64,
+) -> bool {
+    if images.is_empty() {
+        return false;
+    }
+    let image = &images[variant as usize % images.len()];
+    let iw = image.width() as f64;
+    let ih = image.height() as f64;
+    if iw <= 0.0 || ih <= 0.0 {
+        return false;
+    }
+    let draw_h = target_height.clamp(8.0, 460.0);
+    let factor = draw_h / ih;
+    let draw_w = iw * factor;
+    let _ = ctx.save();
+    let _ = ctx.set_source_surface(image, x - draw_w * 0.5, ground - draw_h);
+    ctx.source().set_filter(Filter::Nearest);
+    let _ = ctx.paint();
+    let _ = ctx.restore();
+    true
+}
+
+/// Repeat each layer in alternating mirrored tiles to avoid hard gaps at screen edges.
+fn draw_parallax_layers(
+    ctx: &Context,
+    w: f64,
+    h: f64,
+    distance: f64,
+    parallax: f64,
+    forest_weight: f64,
+    rocky_weight: f64,
+    foreground: bool,
+    layers: &[ParallaxLayer],
+) {
+    for layer in layers {
+        // Far clouds/mountains must sit behind biome terrain; rocks/trees belong in front.
+        if (layer.order > 30) != foreground {
+            continue;
+        }
+        let layer_alpha = if layer.name.contains("tree") {
+            (0.12 + forest_weight * 0.88).clamp(0.0, 1.0)
+        } else if layer.name.contains("rock") {
+            (0.18 + rocky_weight * 0.82).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let iw = layer.image.width() as f64;
+        let ih = layer.image.height() as f64;
+        if iw <= 0.0 || ih <= 0.0 {
+            continue;
+        }
+        let tile_h = h;
+        let tile_w = (iw / ih * tile_h).max(1.0);
+        let shift = (distance * layer.speed * parallax).rem_euclid(tile_w);
+        let mut tile_x = -shift - tile_w;
+        let mut tile_index = 0_i64;
+        while tile_x < w + tile_w {
+            let _ = ctx.save();
+            ctx.translate(tile_x, 0.0);
+            if tile_index.rem_euclid(2) != 0 {
+                ctx.translate(tile_w, 0.0);
+                ctx.scale(-1.0, 1.0);
+            }
+            ctx.scale(tile_w / iw, tile_h / ih);
+            let _ = ctx.set_source_surface(&layer.image, 0.0, 0.0);
+            ctx.source().set_filter(Filter::Nearest);
+            let _ = ctx.paint_with_alpha(layer_alpha);
+            let _ = ctx.restore();
+            tile_x += tile_w;
+            tile_index += 1;
+        }
+    }
+}
+
 pub struct SceneRenderer {
     pub clock: SceneClock,
     cars: Vec<CarSprite>,
     active_car: usize,
     car_change_elapsed: f32,
     weather_seed: u64,
+    props: PropBank,
+    parallax_layers: Vec<ParallaxLayer>,
 }
 
 impl SceneRenderer {
@@ -57,6 +279,8 @@ impl SceneRenderer {
             active_car: 0,
             car_change_elapsed: 0.0,
             weather_seed: config.world.seed ^ 0xD00D_F00D_2026,
+            props: PropBank::load(),
+            parallax_layers: load_parallax_layers(),
         };
         renderer.reload_car_assets(config);
         renderer
@@ -176,29 +400,61 @@ impl SceneRenderer {
         let world_offset = self.clock.distance;
 
         draw_sky(ctx, w, h, phase, daylight, dawn, self.clock.elapsed);
-        draw_clouds(ctx, w, h, world_offset, parallax, daylight);
-        draw_mountain_layer(
-            ctx,
-            w,
-            h,
-            world_offset,
-            parallax,
-            config.world.seed,
-            0.18,
-            0.0,
-            daylight,
-        );
-        draw_mountain_layer(
-            ctx,
-            w,
-            h,
-            world_offset,
-            parallax,
-            config.world.seed ^ 0xABCD,
-            0.34,
-            1.0,
-            daylight,
-        );
+        let has_cloud_layer = self
+            .parallax_layers
+            .iter()
+            .any(|layer| layer.name.contains("cloud"));
+        let has_mountain_layers = self
+            .parallax_layers
+            .iter()
+            .any(|layer| layer.name.contains("mount"));
+        if !has_cloud_layer {
+            draw_clouds(ctx, w, h, world_offset, parallax, daylight);
+        }
+        if !has_mountain_layers {
+            draw_mountain_layer(
+                ctx,
+                w,
+                h,
+                world_offset,
+                parallax,
+                config.world.seed,
+                0.18,
+                0.0,
+                daylight,
+            );
+            draw_mountain_layer(
+                ctx,
+                w,
+                h,
+                world_offset,
+                parallax,
+                config.world.seed ^ 0xABCD,
+                0.34,
+                1.0,
+                daylight,
+            );
+        }
+        if !self.parallax_layers.is_empty() {
+            let local_biome = world::biome_weights(
+                config.world.seed,
+                world_offset,
+                effective_biome_scale(config),
+            );
+            let forest_weight = local_biome.forest as f64 + local_biome.plains as f64 * 0.22;
+            let rocky_weight = local_biome.hills as f64 * 0.55 + local_biome.mountains as f64;
+            draw_parallax_layers(
+                ctx,
+                w,
+                h,
+                world_offset,
+                parallax,
+                forest_weight,
+                rocky_weight,
+                false,
+                &self.parallax_layers,
+            );
+        }
         let climate_scale = effective_biome_scale(config);
         draw_biome_hills(
             ctx,
@@ -210,6 +466,22 @@ impl SceneRenderer {
             scale,
             daylight,
         );
+        if !self.parallax_layers.is_empty() {
+            let local_biome = world::biome_weights(config.world.seed, world_offset, climate_scale);
+            let forest_weight = local_biome.forest as f64 + local_biome.plains as f64 * 0.22;
+            let rocky_weight = local_biome.hills as f64 * 0.55 + local_biome.mountains as f64;
+            draw_parallax_layers(
+                ctx,
+                w,
+                h,
+                world_offset,
+                parallax,
+                forest_weight,
+                rocky_weight,
+                true,
+                &self.parallax_layers,
+            );
+        }
         draw_chunk_features(
             ctx,
             w,
@@ -218,6 +490,7 @@ impl SceneRenderer {
             config,
             climate_scale,
             scale,
+            &self.props,
             daylight,
         );
         draw_ground_and_road(
@@ -593,6 +866,7 @@ fn draw_chunk_features(
     config: &AppConfig,
     biome_scale: f32,
     scale: f64,
+    props: &PropBank,
     daylight: f32,
 ) {
     let chunk_width = config.world.chunk_width.max(1.0) as f64;
@@ -630,29 +904,64 @@ fn draw_chunk_features(
                     variant,
                     broadleaf,
                     ..
-                } => draw_tree(
-                    ctx,
-                    screen_x,
-                    ground_y,
-                    height as f64 * scale * depth,
-                    variant,
-                    broadleaf,
-                    daylight,
-                ),
+                } => {
+                    if !draw_prop_sprite(
+                        ctx,
+                        &props.trees,
+                        variant,
+                        screen_x,
+                        ground_y,
+                        height as f64 * scale * depth,
+                    ) {
+                        draw_tree(
+                            ctx,
+                            screen_x,
+                            ground_y,
+                            height as f64 * scale * depth,
+                            variant,
+                            broadleaf,
+                            daylight,
+                        );
+                    }
+                }
                 Feature::Rock {
                     scale: s, variant, ..
-                } => draw_rock(
-                    ctx,
-                    screen_x,
-                    ground_y,
-                    28.0 * s as f64 * scale,
-                    variant,
-                    daylight,
-                ),
-                Feature::Bush { scale: s, .. } => {
-                    draw_bush(ctx, screen_x, ground_y, 31.0 * s as f64 * scale, daylight)
+                } => {
+                    if !draw_prop_sprite(
+                        ctx,
+                        &props.rocks,
+                        variant,
+                        screen_x,
+                        ground_y,
+                        24.0 * s as f64 * scale,
+                    ) {
+                        draw_rock(
+                            ctx,
+                            screen_x,
+                            ground_y,
+                            28.0 * s as f64 * scale,
+                            variant,
+                            daylight,
+                        );
+                    }
                 }
-                Feature::Lamp { .. } => draw_lamp(ctx, screen_x, ground_y, scale, daylight),
+                Feature::Bush { scale: s, .. } => {
+                    if !draw_prop_sprite(
+                        ctx,
+                        &props.bushes,
+                        0,
+                        screen_x,
+                        ground_y,
+                        26.0 * s as f64 * scale,
+                    ) {
+                        draw_bush(ctx, screen_x, ground_y, 31.0 * s as f64 * scale, daylight);
+                    }
+                }
+                Feature::Lamp { .. } => {
+                    if !draw_prop_sprite(ctx, &props.lamps, 0, screen_x, ground_y, 145.0 * scale) {
+                        draw_lamp(ctx, screen_x, ground_y, scale, daylight);
+                    }
+                }
             }
         }
     }
