@@ -84,7 +84,10 @@ fn load_png_folder(folder: &Path) -> Vec<ImageSurface> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
-            path.is_file()
+            !path.file_stem().is_some_and(|stem| {
+                stem.to_string_lossy().to_ascii_lowercase().contains("house_pot")
+            })
+                && path.is_file()
                 && path
                     .extension()
                     .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("png"))
@@ -199,7 +202,9 @@ fn draw_prop_sprite(
     let factor = draw_h / ih;
     let draw_w = iw * factor;
     let _ = ctx.save();
-    let _ = ctx.set_source_surface(image, x - draw_w * 0.5, ground - draw_h);
+    ctx.translate(x - draw_w * 0.5, ground - draw_h);
+    ctx.scale(factor, factor);
+    let _ = ctx.set_source_surface(image, 0.0, 0.0);
     ctx.source().set_filter(Filter::Nearest);
     let _ = ctx.paint();
     let _ = ctx.restore();
@@ -237,7 +242,9 @@ fn draw_parallax_layers(
         }
         let tile_h = h;
         let tile_w = (iw / ih * tile_h).max(1.0);
-        let shift = (distance * layer.speed * parallax).rem_euclid(tile_w);
+        // A mirrored pair, not a single tile, is the repeating period.
+        // Wrapping after one tile flips the entire image at every boundary.
+        let shift = (distance * layer.speed * parallax).rem_euclid(tile_w * 2.0);
         let mut tile_x = -shift - tile_w;
         let mut tile_index = 0_i64;
         while tile_x < w + tile_w {
@@ -548,21 +555,13 @@ impl SceneRenderer {
             let draw_w = iw * fit;
             let draw_h = ih * fit;
             let _ = ctx.save();
+            ctx.translate(car_x, car_y - draw_h * 0.5);
             if config.car.direction < 0 {
-                ctx.translate(2.0 * car_x, 0.0);
                 ctx.scale(-1.0, 1.0);
-                let _ = ctx.set_source_surface(
-                    &sprite.image,
-                    car_x - draw_w * 0.5,
-                    car_y - draw_h * 0.5,
-                );
-            } else {
-                let _ = ctx.set_source_surface(
-                    &sprite.image,
-                    car_x - draw_w * 0.5,
-                    car_y - draw_h * 0.5,
-                );
             }
+            ctx.translate(-draw_w * 0.5, 0.0);
+            ctx.scale(fit, fit);
+            let _ = ctx.set_source_surface(&sprite.image, 0.0, 0.0);
             ctx.source().set_filter(Filter::Nearest);
             let _ = ctx.paint();
             let _ = ctx.restore();
@@ -949,7 +948,7 @@ fn draw_chunk_features(
                     if !draw_prop_sprite(
                         ctx,
                         &props.bushes,
-                        0,
+                        ((world_x.to_bits() ^ (world_x.to_bits() >> 32)) % 16) as u8,
                         screen_x,
                         ground_y,
                         26.0 * s as f64 * scale,
@@ -1569,5 +1568,71 @@ fn _biome_debug_name(biome: Biome) -> &'static str {
         Biome::Forest => "forest",
         Biome::Hills => "hills",
         Biome::Mountains => "mountains",
+    }
+}
+
+#[cfg(test)]
+mod rendering_tests {
+    use super::*;
+    use gtk4::cairo::Format;
+
+    fn solid_surface(width: i32, height: i32) -> ImageSurface {
+        let surface = ImageSurface::create(Format::ARgb32, width, height).unwrap();
+        let ctx = Context::new(&surface).unwrap();
+        ctx.set_source_rgb(1.0, 0.0, 0.0);
+        ctx.paint().unwrap();
+        drop(ctx);
+        surface
+    }
+
+    #[test]
+    fn prop_is_scaled_and_bottom_centered() {
+        let sprite = solid_surface(2, 2);
+        let mut target = ImageSurface::create(Format::ARgb32, 32, 32).unwrap();
+        let ctx = Context::new(&target).unwrap();
+        assert!(draw_prop_sprite(&ctx, &[sprite], 0, 16.0, 24.0, 12.0));
+        drop(ctx);
+        let stride = target.stride() as usize;
+        let data = target.data().unwrap();
+        let alpha = |x: usize, y: usize| data[y * stride + x * 4 + 3];
+        assert_eq!(alpha(10, 12), 255);
+        assert_eq!(alpha(21, 23), 255);
+        assert_eq!(alpha(9, 12), 0);
+        assert_eq!(alpha(16, 24), 0);
+    }
+
+    #[test]
+    fn mirrored_parallax_does_not_jump_at_tile_boundary() {
+        let image = ImageSurface::create(Format::ARgb32, 4, 2).unwrap();
+        let ctx = Context::new(&image).unwrap();
+        ctx.set_source_rgb(1.0, 0.0, 0.0);
+        ctx.rectangle(0.0, 0.0, 2.0, 2.0);
+        ctx.fill().unwrap();
+        ctx.set_source_rgb(0.0, 0.0, 1.0);
+        ctx.rectangle(2.0, 0.0, 2.0, 2.0);
+        ctx.fill().unwrap();
+        drop(ctx);
+        let layers = vec![ParallaxLayer {
+            name: "clouds".into(),
+            image,
+            speed: 1.0,
+            order: 0,
+        }];
+        let render = |distance| {
+            let mut target = ImageSurface::create(Format::ARgb32, 8, 2).unwrap();
+            let ctx = Context::new(&target).unwrap();
+            draw_parallax_layers(&ctx, 8.0, 2.0, distance, 1.0, 0.0, 0.0, false, &layers);
+            drop(ctx);
+            let bytes = target.data().unwrap().to_vec();
+            bytes
+        };
+        // Whole-pixel positions immediately before and after the wrap should have
+        // the same one-pixel scrolling relationship as any other adjacent frames.
+        let before = render(3.0);
+        let after = render(4.0);
+        assert_eq!(&before[4..32], &after[..28]);
+        let before_pair = render(7.0);
+        let after_pair = render(8.0);
+        assert_eq!(&before_pair[4..32], &after_pair[..28]);
     }
 }
