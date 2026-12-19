@@ -40,9 +40,11 @@ Place transparent PNG layer exports in `assets/parallax/forest/`. Recognized nam
 - `rocks.png`
 - `trees.png`
 
-The renderer scales each layer to the viewport height and scrolls it at its own parallax factor. Layers are repeated in alternating mirrored tiles to avoid hard gaps at screen edges. Composition is split into depth passes: clouds and mountains are drawn behind procedural biome terrain, while rocks and trees are drawn in front of it. Tree and rock layers fade with the local biome weights so a forest image is not equally strong in a mountain or plain region. If a cloud or mountain layer was not found, its procedural counterpart is still rendered.
+The renderer scales each layer to the viewport height and scrolls it at its own parallax factor. Layers are repeated in alternating mirrored tiles to avoid hard gaps at screen edges; each mirrored pair scrolls as one continuous repeating unit. Composition is split into depth passes: clouds and mountains are drawn behind procedural biome terrain, while rocks and trees are drawn in front of it. Tree and rock layers fade with the local biome weights so a forest image is not equally strong in a mountain or plain region. If a cloud or mountain layer was not found, its procedural counterpart is still rendered.
 
 The visual result depends on the dimensions and transparency of the images in the pack. The intended source files are full-canvas layer exports. If a layer is instead a tightly cropped object, inspect it before using it as a full-screen layer.
+
+The bundled indoor potted plants are excluded from roadside scenery. Bush variants are selected deterministically per feature.
 
 ## Add your own prop sprites
 
